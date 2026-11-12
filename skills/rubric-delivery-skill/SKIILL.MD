@@ -1,6 +1,6 @@
 ---
 name: rubric-delivery-skill
-description: Use this skill to build and deliver Assessment xlsx workbooks from classified rubric rows. Accepts a classified_rows JSON payload (merged answered_rows + classified_rows, keyed by UID), runs the pre-build metadata validation gate, batches rows (≤ 20), calls execute_code with the xlsx builder, and delivers each batch as a download via render_content. Use this skill after session-rubric-answerer (answering) and branch-assessor-skills (classification) have both completed their passes.
+description: Use this skill to build and deliver Assessment xlsx workbooks from classified rubric rows. Accepts a classified_rows JSON payload (merged answered_rows + classified_rows, keyed by UID), runs the pre-build metadata validation gate, calls execute_code with the xlsx builder using the input= data-bus pattern, and delivers the file as a download via render_content. Use this skill after session-rubric-answerer (answering) and branch-assessor-skills (classification) have both completed their passes.
 ---
 
 # Rubric Delivery Skill
@@ -27,19 +27,23 @@ Any unmatched UID → set `classification: ""`, `hitl: true`, write `[HITL: UID 
 
 ### Step 2 — Run the pre-build metadata validation gate
 
-Before every batch, confirm per-row:
+Before building, confirm per-row:
 - `uid` — present and non-empty
 - `dimension` — present and non-empty
-- `discovery_question` — present and non-empty
-- `townsq_capability` — present and non-empty
+- `discovery_question` — present and non-empty, verbatim from CSV
+- `townsq_capability` — present and non-empty, verbatim from CSV
 - `branch_answer` — present and non-empty (or `hitl: true` if Not Found)
 - `classification` — one of `"PC"`, `"AC"`, `"FB"`, `"NA"`, `""` — never `"HITL"`
 
 If any check fails: correct from source or set `classification: ""` + `hitl: true` with `[HITL: metadata validation failed — field missing or invalid]`. Never build with invalid metadata.
 
-### Step 3 — Batch rows by capability group (≤ 20 rows per batch)
+### Step 3 — Assert row count
 
-Group rows by `capability` name. If a single capability group exceeds 20 rows, split by `dimension` alphabetically. Assign `run` numbers sequentially (1, 2, 3 …).
+```python
+assert len(all_rows) == len(rubric_rows), f"Row count mismatch: {len(all_rows)} vs {len(rubric_rows)}"
+```
+
+STOP if mismatch. Report discrepancy. Do not proceed.
 
 ### Step 4 — Load xlsx builder
 
@@ -49,39 +53,65 @@ read_skill_resource(skillId, "references/xlsx_builder.py")
 
 Store the returned content verbatim. **Do not rewrite or paraphrase it.**
 
-### Step 5 — Build each batch via execute_code
+### Step 5 — Build xlsx in ONE call using the input= data-bus pattern
+
+> ⛔ CRITICAL: Every `execute_code` call runs in an isolated sandbox. Files written in one call do not exist in the next. The ONLY reliable delivery pattern is passing ALL row data via the `input=` parameter in the same call that runs the builder.
 
 ```python
-# execute_code — code parameter:
-<full content of references/xlsx_builder.py>
-
-with open("input.json") as f:
-    build(json.load(f))
-
-# execute_code — input parameter:
-{
-  "branch": "<branch name>",
-  "session": <session number>,
-  "run": <run number>,
-  "rows": [ ...up to 20 row dicts... ]
-}
+execute_code(
+    code  = <full content of references/xlsx_builder.py> + "\nbuild(json.load(open('input.json')))",
+    input = {
+        "branch":  "<branch name>",
+        "session": <session number>,
+        "run":     1,
+        "rows":    [ ...ALL row dicts... ]   # ← every row, not batches
+    }
+)
 ```
 
-After `execute_code` returns, check `outputFiles`:
-- Non-empty → use `outputFiles[0].blobKey` as `content` in `render_content`
-- Empty → **STOP**. Do not attempt a base64 fallback. Report and retry.
+**Why `input=` and not `code=`:**
+- `input` is serialised to `input.json` and injected before the script starts
+- JSON payload limit >> Python `code` string limit — 65+ rows fit comfortably
+- Logic (builder script) and data (rows) are separated
+- One call → one file → one blobKey → one download
 
-### Step 6 — Deliver each batch immediately
+#### ⚠️ Anti-patterns — never do these
+
+```python
+# ❌ WRONG: row data embedded in code string — hits limits on 50+ row sessions
+execute_code(code="rows = [{'uid':'Q1010', ...65 rows of Python dicts...}]\nbuild(rows)")
+
+# ❌ WRONG: writing files between calls — next sandbox is empty
+execute_code(code="json.dump(rows, open('data.json','w'))")   # call 1
+execute_code(code="rows = json.load(open('data.json'))")      # call 2 — FileNotFoundError
+
+# ❌ WRONG: building partial files and merging — merge sandbox has no files
+execute_code(code="build(rows_a)")   # call 1 — file gone by call 2
+execute_code(code="build(rows_b)")   # call 2 — different sandbox
+execute_code(code="merge()")         # call 3 — no files to merge
+```
+
+### Step 6 — Check outputFiles and deliver
+
+After `execute_code` returns:
+
+```python
+if not output_files:
+    # STOP — do not claim delivery — report and retry
+    raise RuntimeError("outputFiles empty — build failed silently. Check stderr.")
+```
+
+If `outputFiles` is non-empty, deliver immediately:
 
 ```
 render_content(
-  displayType: "download",
-  title: "Assessment_{Branch}_Session{N}_Run{M}.xlsx",
-  content: <outputFiles[0].blobKey>,
-  metadata: {
-    filename: "Assessment_{Branch}_Session{N}_Run{M}.xlsx",
-    mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-  }
+    displayType = "download",
+    title       = "Assessment_{Branch}_Session{N}.xlsx",
+    content     = outputFiles[0].blobKey,   # ← blobKey, not base64
+    metadata    = {
+        "filename": "Assessment_{Branch}_Session{N}.xlsx",
+        "mimeType": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    }
 )
 ```
 
@@ -89,15 +119,15 @@ render_content(
 
 ```markdown
 ## Delivery Summary
-- Branch: {branch} / Session: {N} / Total rows: {count} / Batches: {M}
+- Branch: {branch} / Session: {N} / Total rows: {count}
 
 ## Classification Breakdown
 | Code | Count |
 |---|---|
-| AC | X | PC | X | FB | X | NA | X | HITL (blank) | X |
+| AC | X | PC | X | FB | X | NA | X | Blank (HITL) | X |
 
-## Files Delivered
-- Assessment_{Branch}_Session{N}_Run1.xlsx — {count} rows
+## File Delivered
+- Assessment_{Branch}_Session{N}.xlsx — {count} rows
 ```
 
 ---
@@ -152,11 +182,11 @@ render_content(
 
 ## Hard Rules
 
-- **Always use execute_code + outputFiles[0].blobKey** — never run_skill_script for xlsx delivery.
-- **Always read references/xlsx_builder.py before building** — embed verbatim, never rewrite.
-- **Never add columns** — 13-column schema is fixed.
-- **Merge by UID key only** — never by row index or position.
-- **Deliver immediately after each batch** — do not queue.
-- **If outputFiles is empty** — STOP. Report and retry.
-- **classification must be "PC", "AC", "FB", "NA", or ""** — never "HITL".
-- **Chat output must stay < 5KB.**
+- **Always use `input=` parameter as the data bus** — never embed row data inside `code=`
+- **Always pass ALL rows in one `execute_code` call** — never split into batches and merge
+- **Always read `references/xlsx_builder.py` before building** — embed verbatim, never rewrite
+- **Never add columns** — 13-column schema is fixed
+- **Merge by UID key only** — never by row index or position
+- **If `outputFiles` is empty** — STOP. Report and retry. Never claim delivery without a blobKey.
+- **`classification` must be `"PC"`, `"AC"`, `"FB"`, `"NA"`, or `""`** — never `"HITL"`
+- **Chat output must stay < 5KB**

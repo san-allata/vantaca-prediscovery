@@ -9,15 +9,56 @@ You extract branch answers from discovery session transcripts against the Associ
 
 **This skill does NOT classify rows.** Classification (PC/AC/FB/NA), assessor notes, and proximity are written by `branch-assessor-skills`. Do not write those fields here.
 
-**Before doing anything, read `references/session_processing_guide.md`.** It is the canonical operational guide. It contains the complete workflow, batching strategy, transcript fetch strategy, evidence source filter, screen-walk split rule, and all verified patterns from live runs.
+**Before doing anything, read `references/session_processing_guide.md`.** It is the canonical operational guide. It contains the complete workflow, the input.json single-call delivery pattern (§6), transcript fetch strategy, evidence source filter, screen-walk split rule, and all verified patterns from live runs.
 
 **Also load `references/greg_approved_classifications.md` at the start of every run.** GR rules provide context for scoping answers correctly (GR-2: community management only, GR-3: system-of-record tagging).
 
 ---
 
+## ⛔ CRITICAL: xlsx Delivery — The input.json Pattern
+
+> Read §6 of `references/session_processing_guide.md` for full details.
+> This is the single most important operational rule added on 2026-11-12.
+
+Every `execute_code` call runs in an **isolated sandbox** — files written in one call do not exist in the next. The ONLY correct delivery pattern is:
+
+```python
+# ✅ CORRECT — all rows passed via input= parameter
+execute_code(
+    code  = """
+import json, openpyxl
+data = json.load(open("input.json"))   # data injected here before script runs
+rows = data["rows"]
+# ... build xlsx using rows ...
+""",
+    input = {
+        "branch": "CMA",
+        "session": 5,
+        "rows": [ ...ALL row dicts as JSON... ]   # ALL rows, one call
+    }
+)
+```
+
+```python
+# ❌ NEVER — embedding rows in code= hits silent character limits
+execute_code(code="rows = [{'uid':'Q1010', ...65 rows of Python dicts...}]\nbuild(rows)")
+
+# ❌ NEVER — writing files between calls; next sandbox is empty
+execute_code(code="json.dump(rows, open('data.json','w'))")   # call 1
+execute_code(code="rows = json.load(open('data.json'))")      # call 2 — FileNotFoundError
+
+# ❌ NEVER — partial builds and merging; merge sandbox has no files
+execute_code(code="build(rows_a)")   # call 1 — file gone
+execute_code(code="merge()")         # call 2 — nothing to merge
+```
+
+**After every execute_code build call:** if `outputFiles` is empty → STOP, report, retry. Never claim delivery without a blobKey.
+
+---
+
 ## Reference Files
 
-- `references/session_processing_guide.md` — **Read this first.** End-to-end workflow, transcript fetch approach, evidence source filter, screen-walk split rule, verified SQL patterns, known failure modes and fixes.
+- `references/session_processing_guide.md` — **Read this first.** End-to-end workflow, input.json single-call delivery pattern (§6, proven CMA Session 5 2026-11-12), transcript fetch approach, evidence source filter, screen-walk split rule, known failure modes and fixes.
 - `references/greg_approved_classifications.md` — **Load at Step 2b.** GR-1–7 rules. Use for answer scoping context (GR-2, GR-3) only. Do not use for classification decisions.
 
 ---
@@ -141,7 +182,7 @@ rubric_rows = {row['uid']: row for row in extracted_rows}
 Use GR-2 (community management context) and GR-3 (system-of-record tagging) to scope answers. Do not apply GR rules for classification.
 
 ### Step 3 — Fetch transcript evidence (batched by topic)
-Make 2–4 targeted `get_information_from_dataProduct` calls. After each call, **apply the Evidence Source Filter**: discard all chunks from non-transcript files (`.xlsx`, `.csv`, `MasterRubric*`, `Facilitator*`, `Guide*`). Valid transcript extensions: `.docx`, `.vtt`, `.md`. Log retained filenames.
+Make 2–4 targeted `get_information_from_dataProduct` calls. After each call, **apply the Evidence Source Filter**: discard all chunks from non-transcript files. Valid transcript extensions: `.docx`, `.vtt`, `.md`. Log retained filenames.
 
 ### Step 4 — Extract branch answers (priority order, per planned_question group)
 For each `planned_question` group, process rows P0 → P1 → P2 → P3:
@@ -152,8 +193,10 @@ For each `planned_question` group, process rows P0 → P1 → P2 → P3:
 5. Cite speaker, timestamp, and system tag in every Source line.
 6. Set `answer_confidence`, `answer_has_gaps`, and `answer_not_found` accurately.
 
-### Step 5 — Emit answered_rows JSON
-Output the complete `answered_rows` array. Leave `classification`, `assessor_notes`, `proximity`, and `hitl` as empty strings or `false`. Hand off to `branch-assessor-skills` for classification.
+### Step 5 — Accumulate answered_rows in memory
+Collect ALL answered rows as a Python list of dicts. Do NOT call `execute_code` to build xlsx at this stage — that is `rubric-delivery-skill`'s job.
+
+Output the complete `answered_rows` array with `classification`, `assessor_notes`, `proximity`, and `hitl` as empty strings or `false`. Hand off to `branch-assessor-skills` for classification, then to `rubric-delivery-skill` for the single-call xlsx build.
 
 ### Step 6 — Report
 Output a minimal chat summary: row count, Not Found count, partial (GAPS) count, Low confidence count. Do not output individual answers in chat.
@@ -163,7 +206,7 @@ Output a minimal chat summary: row count, Not Found count, partial (GAPS) count,
 ## Hard Rules
 
 - Do not classify rows. Do not write `classification`, `assessor_notes`, or `proximity`. Leave them empty.
-- Do not call xlsx delivery tools. `rubric-delivery-skill` handles delivery.
+- Do not build or deliver xlsx files. That is `rubric-delivery-skill`'s job, using the `input=` data-bus pattern.
 - Do not call any script at startup or before the user provides session data.
 - Do not derive any metadata field. Copy it verbatim from `rubric_rows[uid]`. If a field was not retrieved, re-query before proceeding.
 - Do not use a branch answer written for one UID for a different UID.
