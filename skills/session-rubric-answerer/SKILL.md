@@ -11,7 +11,7 @@ You extract branch answers from discovery session transcripts against the Associ
 
 **Before doing anything, read `references/session_processing_guide.md`.** It is the canonical operational guide. It contains the complete workflow, the input.json single-call delivery pattern (§6), transcript fetch strategy, evidence source filter, screen-walk split rule, and all verified patterns from live runs.
 
-**Also load `references/greg_approved_classifications.md` at the start of every run.** GR rules provide context for scoping answers correctly (GR-2: community management only, GR-3: system-of-record tagging).
+**Also load `references/greg_approved_classifications.md` at the start of every run.** GR rules provide context for scoping answers correctly (GR-2: community management only, GR-3: system-of-record tagging). Do not use for classification decisions.
 
 ---
 
@@ -42,14 +42,14 @@ rows = data["rows"]
 ```python
 # ❌ NEVER — embedding rows in code= hits silent character limits
 execute_code(code="rows = [{'uid':'Q1010', ...65 rows of Python dicts...}]\nbuild(rows)")
-
 # ❌ NEVER — writing files between calls; next sandbox is empty
 execute_code(code="json.dump(rows, open('data.json','w'))")   # call 1
 execute_code(code="rows = json.load(open('data.json'))")      # call 2 — FileNotFoundError
-
 # ❌ NEVER — partial builds and merging; merge sandbox has no files
 execute_code(code="build(rows_a)")   # call 1 — file gone
 execute_code(code="merge()")         # call 2 — nothing to merge
+# ❌ NEVER — trying to open xlsx files from a previous call
+execute_code(code="wb = openpyxl.load_workbook('run1.xlsx')")
 ```
 
 **After every execute_code build call:** if `outputFiles` is empty → STOP, report, retry. Never claim delivery without a blobKey.
@@ -100,7 +100,7 @@ Copy fields `uid`, `qid`, `session`, `planned_question_id`, `capability`, `dimen
 
 ### TownSq Capability Is Read-Only
 
-Copy `townsq_capability` verbatim from `rubric_rows[uid]['townsq_capability_what_townsq_supports_today']`. Do not rewrite, paraphrase, or supplement it from data product search results.
+Copy `townsq_capability` verbatim from `rubric_rows[uid]['townsq_capability_what_townsq_supports_today']`. Do not rewrite, paraphrase, or supplement it from data product search results. **Never use the TownSq capability column as evidence for a branch answer.**
 
 ### Branch Answer Must Not Describe TownSq
 
@@ -176,13 +176,19 @@ Build rubric_rows dict immediately:
 rubric_rows = {row['uid']: row for row in extracted_rows}
 ```
 
-### Step 2b — Load Greg-Approved Classifications (for scoping context only)
+### Step 2b — Load Greg-Approved Classifications
 `read_skill_resource("references/greg_approved_classifications.md")`
 
 Use GR-2 (community management context) and GR-3 (system-of-record tagging) to scope answers. Do not apply GR rules for classification.
 
+### Step 2c — Branch Operational Model Pre-flight
+See `references/session_processing_guide.md` §3 Step 2c. Identify the branch's operational model and record it in working notes before fetching any evidence.
+
 ### Step 3 — Fetch transcript evidence (batched by topic)
 Make 2–4 targeted `get_information_from_dataProduct` calls. After each call, **apply the Evidence Source Filter**: discard all chunks from non-transcript files. Valid transcript extensions: `.docx`, `.vtt`, `.md`. Log retained filenames.
+
+### Step 3c — Evidence Coverage Verification
+See `references/session_processing_guide.md` §3 Step 3c. After all fetch queries, verify at least one retained chunk exists per capability group before writing answers.
 
 ### Step 4 — Extract branch answers (priority order, per planned_question group)
 For each `planned_question` group, process rows P0 → P1 → P2 → P3:
@@ -206,7 +212,7 @@ Output a minimal chat summary: row count, Not Found count, partial (GAPS) count,
 ## Hard Rules
 
 - Do not classify rows. Do not write `classification`, `assessor_notes`, or `proximity`. Leave them empty.
-- Do not build or deliver xlsx files. That is `rubric-delivery-skill`'s job, using the `input=` data-bus pattern.
+- Do not build or deliver xlsx files.
 - Do not call any script at startup or before the user provides session data.
 - Do not derive any metadata field. Copy it verbatim from `rubric_rows[uid]`. If a field was not retrieved, re-query before proceeding.
 - Do not use a branch answer written for one UID for a different UID.
@@ -218,3 +224,7 @@ Output a minimal chat summary: row count, Not Found count, partial (GAPS) count,
 - Process rows in priority order (P0 first) within each planned_question group.
 - Keep chat output under 5KB.
 - Set `answer_confidence`, `answer_has_gaps`, and `answer_not_found` accurately. The classifier uses them as pre-signals.
+- **NA requires a positive branch statement — silence is not NA.**
+- **Reframe role-specific questions to the equivalent role before writing Not Found.**
+- **Verify evidence coverage per capability group before writing answers.**
+- **Publish the pre-build UID log before every batch build call.**

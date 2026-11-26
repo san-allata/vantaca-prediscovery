@@ -8,7 +8,7 @@
 > and CANNOT be delivered as downloads.
 
 **Canonical operational guide for session-rubric-answerer**
-Last updated: 2026-11-16 — §6 updated: 50-row batch limit enforced on `input=`; merge pattern removed; anti-patterns updated.
+Last updated: 2026-11-26 — Changes 1–6 applied (approved by Cristian Gaspari, 2026-11-26).
 
 ---
 
@@ -27,6 +27,7 @@ This guide documents the proven end-to-end pattern for processing any discovery 
 - [ ] Transcript file is accessible
 - [ ] `references/greg_approved_classifications.md` loaded via `read_skill_resource`
 - [ ] Data product name(s) confirmed against naming convention (Section 2c)
+- [ ] Branch operational model confirmed and recorded in working notes (Step 2c)
 
 ---
 
@@ -104,7 +105,7 @@ Every `branch_answer` is bound to one specific `(uid, exact_master_rubric_questi
 
 ### Rule 3: TownSq Capability Is Read-Only
 
-Source exclusively from `rubric_rows[uid]['townsq_capability_what_townsq_supports_today']`.
+Source exclusively from `rubric_rows[uid]['townsq_capability_what_townsq_supports_today']`. **Never use the TownSq capability column as evidence for a branch answer.**
 
 ### Rule 4: Validation Gate Before Every Build
 
@@ -120,6 +121,22 @@ Source exclusively from `rubric_rows[uid]['townsq_capability_what_townsq_support
 read_skill_resource(skillId, "references/greg_approved_classifications.md")
 ```
 
+---
+
+### Step 2c — Branch Operational Model Pre-flight *(Change 1 — 2026-11-26)*
+
+Before fetching any transcript evidence, identify the branch's operational model for maintenance and record it in working notes. This determines how to frame answers for capability groups that the rubric covers differently depending on model type.
+
+**Ask and record:**
+- Does this branch employ internal maintenance staff or technicians?
+- Does the TownSq capability column for a given row describe more than one operational path?
+
+**Rule:** When the TownSq capability column describes multiple operational paths, scope the branch answer and classification to the path that matches the branch's confirmed model. The absence of one path at this branch does not make the row NA — the applicable path must still be answered.
+
+**NA is only valid when the branch explicitly states the entire activity does not occur at all** — covering all described paths.
+
+---
+
 ### Step 3 — Fetch Transcript Evidence
 
 Use 3–4 targeted `get_information_from_dataProduct` calls per topic cluster.
@@ -130,11 +147,24 @@ Use 3–4 targeted `get_information_from_dataProduct` calls per topic cluster.
 
 Discard chunks from `.xlsx`, `.csv`, and filenames containing: `MasterRubric`, `plain`, `mapping`, `Associa`, `Rubric`, `Crosswalk`, `Facilitator`, `Guide`.
 
-Only use chunks whose source filename contains the branch/client name and `Session`.
+Retain chunks whose source filename contains the branch/client name and `Session`. **Cross-session transcripts from the same branch are valid evidence sources provided they pass this filter.**
 
 ### Step 3b — Anchor Evidence to UIDs
 
 For each retained chunk, identify which UID(s) it answers. Write each `branch_answer` only from evidence relevant to that UID's own question.
+
+---
+
+### Step 3c — Evidence Coverage Verification *(Change 4 — 2026-11-26)*
+
+After all evidence-fetch queries and before writing any answers:
+
+For each planned question group in the session, confirm at least one retained transcript chunk exists. If a group has no retained chunk:
+1. Run one additional targeted query using terms specific to that group's subject matter (e.g., for a tracking or follow-up group: terms such as "follow up", "outstanding", "reminder", "overdue").
+2. If the additional query still returns no retained chunks from a valid transcript → write Not Found with `answer_not_found: true` for all rows in that group and flag the group in the session report.
+3. Do not construct branch answers from the TownSq capability column. Cross-session transcripts from the same branch are valid evidence sources provided they pass the Evidence Source Filter. If no retained chunk from any valid transcript covers a capability group, that group has no valid evidence — write Not Found and flag in the report.
+
+---
 
 ### Step 4 — Build answered_rows in memory
 
@@ -144,10 +174,12 @@ Accumulate ALL rows as a Python list of dicts. Do NOT build partial xlsx files a
 
 For each row:
 1. Read `exact_master_rubric_question` for this UID from `rubric_rows[uid]`.
-2. Write `branch_answer` in first-person plural ("We…").
-3. Tag system of record in every Source line (GR-3).
-4. Apply Screen-Walk Split Rule (is TownSq the grammatical subject? → rewrite or write Not Found).
-5. Set `answer_confidence`, `answer_has_gaps`, `answer_not_found`.
+2. Apply Branch Operational Model Pre-flight framing (Step 2c).
+3. Apply NA and Activity Reframing rules (see §8 below).
+4. Write `branch_answer` in first-person plural ("We…").
+5. Tag system of record in every Source line (GR-3).
+6. Apply Screen-Walk Split Rule (is TownSq the grammatical subject? → rewrite or write Not Found).
+7. Set `answer_confidence`, `answer_has_gaps`, `answer_not_found`.
 
 ---
 
@@ -246,6 +278,17 @@ render_content(
 - [ ] All rows passed as `input={"rows": batch}` — NOT embedded in `code=`
 - [ ] Builder script reads `json.load(open("input.json"))` — not hardcoded variables
 - [ ] All UIDs in this batch are in `valid_uids`
+- [ ] All UIDs in this batch are listed in the pre-build UID log published to chat before this call *(Change 5 — 2026-11-26)*
+
+### Pre-build UID log *(Change 5 — 2026-11-26)*
+
+Before every `execute_code` build call, publish to chat:
+
+```
+Run {N} — {count} rows: Q####, Q####, Q####, ...
+```
+
+This log is the authoritative record of which rows are included in the batch. If the tool output echo shows truncated content, the UID log remains the reference for pre-delivery review.
 
 ### Anti-patterns — never do these
 
@@ -313,6 +356,10 @@ execute_code(code="wb = openpyxl.load_workbook('batch1.xlsx')")  # FileNotFoundE
 | Wrong Dimension / Discovery Question | Fields derived from context | Read from `rubric_rows[uid]` only |
 | Branch answer describes TownSq | Non-transcript chunks used | Apply Evidence Source Filter |
 | Branch answer opens with "TownSq supports…" | Screen-walk session | Apply Screen-Walk Split Rule |
+| NA written on a row where the branch uses a different operational model than the rubric's primary path | TownSq capability column's primary path does not match branch model; alternative path in same column ignored | Identify branch operational model (Step 2c). Read all paths in the capability column before classifying. |
+| "Not Found" written when the activity exists under a different role at the branch | Question framed around a role absent at this branch; equivalent role not checked | Apply Activity Reframing rule (§8). Identify the equivalent role and answer from that frame. |
+| Transcript silent on a topic → row marked NA | Silence conflated with "not applicable" | Silence = Not Found + blank + HITL, not NA. NA requires a positive branch statement (§8). |
+| Answer constructed without transcript evidence | Evidence retrieval gap; no retained chunks for a capability group | Run coverage verification (Step 3c). Do a targeted re-query before writing answers. |
 
 ---
 
@@ -321,10 +368,26 @@ execute_code(code="wb = openpyxl.load_workbook('batch1.xlsx')")  # FileNotFoundE
 - Cite speaker and timestamp for every answer.
 - Tag system of record in every Source line.
 - Valid transcript extensions: `.docx`, `.vtt`, `.md`.
-- Do not use TownSq capability column as branch evidence.
-- `Not Found` is valid when transcript is genuinely silent.
+- Cross-session transcripts from the same branch are valid evidence sources provided they pass the Evidence Source Filter.
+- **Never use the TownSq capability column as evidence for a branch answer.**
+- `Not Found` is valid when no valid transcript evidence exists for the topic — but apply the NA and Activity Reframing rules first.
 - Append a GAPS line when sub-parts are unanswered.
 - `branch_answer` is always first-person plural ("We…").
+
+### NA vs Not Found distinction *(Change 2 — 2026-11-26)*
+
+- `NA` requires a **positive statement from a branch speaker** that the activity does not apply. Silence alone is never sufficient for NA.
+- If the transcript is silent on a topic → write `Not Found — transcript did not address this dimension`, set `answer_not_found: true`. The classifier applies `blank + [HITL: transcript silent]`.
+- If the transcript is silent AND the TownSq capability column describes a path applicable to this branch → answer from that path; do not write Not Found.
+
+### Activity Reframing Rule *(Change 3 — 2026-11-26)*
+
+Before writing Not Found for any row where the rubric question references a specific role (e.g., technician, field worker, internal staff):
+
+1. Confirm whether that role exists at this branch.
+2. If not, identify whether an equivalent activity occurs under a different role (e.g., vendor, manager, admin).
+3. If the equivalent activity exists in the transcript → answer from that frame with the actual actor as subject. Do not write Not Found.
+4. Only write Not Found if no equivalent activity can be found in any role frame present in the transcript.
 
 ---
 
