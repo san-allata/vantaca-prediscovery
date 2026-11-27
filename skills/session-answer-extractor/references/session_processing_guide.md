@@ -61,6 +61,14 @@ Discard chunks from `.xlsx`, `.csv`, and filenames containing: `MasterRubric`, `
 
 Only use chunks whose source filename contains the client/session name and `Session`.
 
+### Step 3c — Evidence Coverage Verification (MANDATORY)
+After all fetch queries, group retained chunks by `capability`. For each capability group in `rubric_rows`, verify at least one retained chunk exists before writing answers for that group.
+
+**If a capability group has zero retained chunks:**
+1. Re-query with a broader search term for that capability.
+2. If still zero after re-query → write `Not Found — no transcript evidence retained for this capability group after source filter` and set `answer_confidence: "Low"`.
+3. Log the gap in the Step 6 chat summary as a coverage warning.
+
 ### Step 4 — Build answered_rows in memory
 
 Accumulate ALL rows as a Python list of dicts. Do NOT build partial xlsx files at this stage.

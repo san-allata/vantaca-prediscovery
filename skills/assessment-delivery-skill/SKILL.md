@@ -39,6 +39,24 @@ assert len(all_rows) == len(valid_uids)
 
 STOP if mismatch. Report. Do not proceed.
 
+### Step 2.5 — Pre-Merge UID Fence (MANDATORY)
+Before batching, run this check in a single execute_code call:
+```python
+uids_seen = [row["uid"] for row in all_rows]
+duplicates = [u for u in uids_seen if uids_seen.count(u) > 1]
+missing = [u for u in valid_uids if u not in uids_seen]
+extra = [u for u in uids_seen if u not in valid_uids]
+if duplicates or missing or extra:
+  print(f"PRE-MERGE FENCE FAILED")
+  print(f" Duplicates : {set(duplicates)}")
+  print(f" Missing : {missing}")
+  print(f" Extra : {extra}")
+  raise SystemExit("STOP — resolve UID fence errors before batching.")
+else:
+  print(f"UID FENCE PASS — {len(uids_seen)} unique UIDs, no duplicates, no extras.")
+```
+STOP if fence fails. Report duplicates, missing UIDs, and extra UIDs. Do not proceed to batching.
+
 ### Step 3 — Split into batches of ≤ 50 rows
 
 ### Step 4 — Load xlsx builder
@@ -104,6 +122,25 @@ if not errors:
     print("CLEAN — all rows match CSV on every checked field.")
 else:
     for e in errors: print(e)
+
+# --- Distribution-shape alert ---
+from collections import Counter
+dist = Counter(str(d.get("classification","")).strip().upper() for d in delivered.values())
+total_cls = sum(dist.values())
+sum_check = dist["AC"] + dist["PC"] + dist["FB"] + dist["NA"] + dist.get("",0)
+print(f"\nDistribution: AC={dist['AC']} PC={dist['PC']} FB={dist['FB']} NA={dist['NA']} HITL={dist.get('',0)} | Total={total_cls}")
+
+if sum_check != total_cls:
+    print(f"⚠ SUM MISMATCH: AC+PC+FB+NA+HITL={sum_check} ≠ total={total_cls}")
+
+fb_pct = (dist["FB"] / total_cls * 100) if total_cls else 0
+if fb_pct > 60:
+    print(f"⚠ DISTRIBUTION ALERT: FB={fb_pct:.0f}% — unusually high. Verify answer quality before delivery.")
+
+nf_pct = sum(1 for d in delivered.values() if str(d.get("branch_answer","")).startswith("Not Found")) / total_cls * 100 if total_cls else 0
+if nf_pct > 40:
+    print(f"⚠ COVERAGE ALERT: {nf_pct:.0f}% of answers are Not Found — check transcript fetch coverage.")
+
 ```
 
 **If errors > 0:** Build corrective run(s) covering only the affected UIDs. Name them `Assessment_{Client}_Session{N}_CorrRun{A}.xlsx`, `CorrRunA1`, `CorrRunA2`, etc. Document which original runs are superseded.
@@ -133,6 +170,7 @@ else:
 Embed this verbatim in every `execute_code` call:
 
 ```python
+from datetime import datetime, timezone
 import json, openpyxl
 from openpyxl.styles import PatternFill, Font, Alignment, Border, Side
 from openpyxl.utils import get_column_letter
@@ -164,6 +202,13 @@ def build(data):
     for ci,(_,_,w) in enumerate(COLUMNS,1):
         ws.column_dimensions[get_column_letter(ci)].width=w
     ws.freeze_panes="A2";ws.auto_filter.ref=f"A1:{get_column_letter(len(COLUMNS))}1"
+    wb.properties.title = fn.replace(".xlsx","")
+    wb.properties.subject = f"Session {data['session']} | Run {data['run']}"
+    wb.properties.creator = "Vantaca Readiness Analyst"
+    wb.properties.description = (
+        f"Client: {data['branch']} | Session: {data['session']} | Run: {data['run']} | "
+        f"Rows: {len(rows)} | Generated: {datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')}"
+    )
     wb.save(fn);print(f"OK: {fn} — {len(rows)} rows written.")
 ```
 

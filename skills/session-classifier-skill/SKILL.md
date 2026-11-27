@@ -165,13 +165,22 @@ Output `classified_rows` array with `classification`, `assessor_notes`, `proximi
 
 ### Step 7 — Chat Report Format
 
-**For full session runs:** output minimal summary (< 5KB): counts by classification, HITL list with reasons, consistency corrections made.
+**For full session runs:** output the following structured report (keep under 5KB total):
 
-**For ad-hoc single-row classifications** (user pastes a row directly): display **only** the four AI-written output fields:
+```
+## Classification Summary
+Session {N} | {Client} | {total} rows
+AC: {n} | PC: {n} | FB: {n} | NA: {n} | HITL (blank): {n}
+Consistency corrections: {n}
 
-| UID | Classification | Assessor Notes | Proximity |
-|---|---|---|---|
-| Q#### | PC / AC / FB / NA / *(blank)* | *(full note block)* | *(verdict)* |
+## HITL Registry — Action Required
+| UID | Capability | Dimension | Reason | Action Needed |
+|-----|------------|-----------|--------|---------------|
+| Q#### | {cap} | {dim} | Not Found / Low Confidence / Gaps | Re-review transcript §{segment} |
+...one row per HITL item...
+```
+
+If HITL count is 0, omit the registry table and write "HITL Registry: CLEAR".
 
 ---
 

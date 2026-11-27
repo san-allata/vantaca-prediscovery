@@ -148,6 +148,14 @@ Identify the client's operational model from early transcript context before fet
 ### Step 3 — Fetch transcript evidence (batched by topic)
 Make 2–4 targeted `get_information_from_dataProduct` calls. After each call, **apply the Evidence Source Filter**: discard all chunks from non-transcript files. Log retained filenames.
 
+### Step 3c — Evidence Coverage Verification (MANDATORY)
+After all fetch queries, group retained chunks by `capability`. For each capability group in `rubric_rows`, verify at least one retained chunk exists before writing answers for that group.
+
+**If a capability group has zero retained chunks:**
+1. Re-query with a broader search term for that capability.
+2. If still zero after re-query → write `Not Found — no transcript evidence retained for this capability group after source filter` and set `answer_confidence: "Low"`.
+3. Log the gap in the Step 6 chat summary as a coverage warning.
+
 ### Step 4 — Extract current-state answers (priority order)
 For each row, P0 → P1 → P2 → P3:
 1. Use `planned_question` (col C) to locate the transcript segment.
@@ -156,10 +164,18 @@ For each row, P0 → P1 → P2 → P3:
 4. Cite speaker, timestamp, and source file.
 5. Set `answer_confidence`, `answer_has_gaps`, `answer_not_found`.
 
-### Step 5 — Accumulate answered_rows in memory
+### Step 5 — Self-Audit (MANDATORY before accumulating)
+Re-verify every row that contains a number, date, dollar amount, or proper name, plus a 10% random sample of all answers:
+
+1. **Row alignment:** re-read `exact_master_rubric_question` for the UID and confirm the answer addresses *that specific question* — not a neighbouring UID's question.
+2. **Contamination check:** scan `branch_answer` for TownSq product names as grammatical subjects. If found → rewrite with client staff as subject or downgrade to Not Found.
+3. **Source re-locate:** confirm the cited passage exists verbatim in the transcript chunk. Anything unverifiable → remove the clause or downgrade to Not Found.
+4. Corrections update `answer_confidence`, `answer_has_gaps`, `answer_not_found` flags.
+
+### Step 6 — Accumulate answered_rows in memory
 Collect ALL answered rows as a Python list of dicts. Do NOT call `execute_code` to build xlsx here.
 
-### Step 6 — Report
+### Step 7 — Report
 Output a minimal chat summary: row count, Not Found count, partial (GAPS) count, Low confidence count. Do not output individual answers in chat.
 
 ---
