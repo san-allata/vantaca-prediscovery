@@ -175,6 +175,15 @@ Re-verify every row that contains a number, date, dollar amount, or proper name,
 ### Step 6 — Accumulate answered_rows in memory
 Collect ALL answered rows as a Python list of dicts. Do NOT call `execute_code` to build xlsx here.
 
+⛔ CRITICAL — Row ordering must follow the authoritative CSV sequence exactly.
+After extracting all answers, sort `answered_rows` by UID using the original
+`extracted_rows` list as the sort key:
+    uid_order = {row['uid']: i for i, row in enumerate(extracted_rows)}
+    answered_rows.sort(key=lambda r: uid_order.get(r['uid'], 9999))
+Never re-order rows by discovery_question text, priority, or any field other
+than the original CSV extraction sequence. Slip errors occur when the answer
+payload diverges from the authoritative UID sequence.
+
 ### Step 7 — Report
 Output a minimal chat summary: row count, Not Found count, partial (GAPS) count, Low confidence count. Do not output individual answers in chat.
 

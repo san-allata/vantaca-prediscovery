@@ -54,10 +54,33 @@ if duplicates or missing or extra:
   raise SystemExit("STOP — resolve UID fence errors before batching.")
 else:
   print(f"UID FENCE PASS — {len(uids_seen)} unique UIDs, no duplicates, no extras.")
+
+# Order check — verify delivered UID sequence matches CSV sequence
+csv_uid_order = [r["uid"] for r in csv_rows]
+del_uid_order  = [r["uid"] for r in all_rows]
+# Only check UIDs present in both
+common = [u for u in csv_uid_order if u in set(del_uid_order)]
+del_common = [u for u in del_uid_order if u in set(csv_uid_order)]
+if common != del_common:
+    print("⚠ ORDER MISMATCH — delivered rows not in CSV sequence.")
+    print(f"  First divergence at position: "
+          f"{next(i for i,(a,b) in enumerate(zip(common,del_common)) if a!=b)}")
+    print("  Re-sort all_rows to match CSV order before batching.")
+    all_rows.sort(key=lambda r: csv_uid_order.index(r["uid"])
+                  if r["uid"] in csv_uid_order else 9999)
+    print("  Auto-corrected. Re-run UID fence.")
+else:
+    print(f"ORDER PASS — {len(common)} UIDs in correct CSV sequence.")
+
 ```
 STOP if fence fails. Report duplicates, missing UIDs, and extra UIDs. Do not proceed to batching.
 
-### Step 3 — Split into batches of ≤ 50 rows
+### Step 3 — Split into batches of ≤ 50 rows (MANDATORY)
+Execute this split BEFORE making any execute_code call. Never pass all_rows directly.
+BATCH_SIZE = 50
+batches = [all_rows[i:i+BATCH_SIZE] for i in range(0, len(all_rows), BATCH_SIZE)]
+assert all(len(b) <= 50 for b in batches), "Split produced an oversized batch — do not proceed."
+print(f"Split: {len(all_rows)} rows → {len(batches)} batch(es) of ≤ {BATCH_SIZE}")
 
 ### Step 4 — Load xlsx builder
 
@@ -67,6 +90,9 @@ Embed the xlsx builder code (see below) verbatim in each `execute_code` call.
 
 ```python
 assert len(batch) <= 50
+
+# ⛔ GUARD — verify slice size before calling execute_code
+assert len(batch) <= 50, f"Batch {run} has {len(batch)} rows — split failed upstream. Do not call execute_code."
 
 execute_code(
     code  = <xlsx builder code> + "\nbuild(json.load(open('input.json')))",

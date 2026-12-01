@@ -163,6 +163,10 @@ Before finalising any batch, re-read all rows in the same capability side by sid
 ### Step 6 — Emit classified_rows JSON
 Output `classified_rows` array with `classification`, `assessor_notes`, `proximity`, and `hitl` filled in. All other fields copied verbatim from input.
 
+⛔ CRITICAL — Preserve the UID sequence from the input `answered_rows` exactly.
+Do not sort, group, or reorder the output array. The delivery skill batches by
+positional slice — any reordering will cause UID-to-content slip in the xlsx.
+
 ### Step 7 — Chat Report Format
 
 **For full session runs:** output the following structured report (keep under 5KB total):
