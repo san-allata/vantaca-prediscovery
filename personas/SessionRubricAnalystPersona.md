@@ -259,6 +259,7 @@ Vantaca Data Product - Common
 
 # Skills
 
+- session-answer-extractor
 - rubric-delivery-skill
 - session-mapping-extractor
 - branch-assessor-skills

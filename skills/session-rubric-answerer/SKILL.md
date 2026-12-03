@@ -184,11 +184,60 @@ Use GR-2 (community management context) and GR-3 (system-of-record tagging) to s
 ### Step 2c — Branch Operational Model Pre-flight
 See `references/session_processing_guide.md` §3 Step 2c. Identify the branch's operational model and record it in working notes before fetching any evidence.
 
-### Step 3 — Fetch transcript evidence (batched by topic)
-Make 2–4 targeted `get_information_from_dataProduct` calls. After each call, **apply the Evidence Source Filter**: discard all chunks from non-transcript files. Valid transcript extensions: `.docx`, `.vtt`, `.md`. Log retained filenames.
+---
+
+### Step 3 — Pass 1: Broad Topic-Cluster Evidence Fetch
+
+Make **3–5 broad `get_information_from_dataProduct` calls** grouped by topic cluster (e.g. "payments and billing", "violations and enforcement", "owner communications", "work orders and maintenance", "move-in move-out and resale"). The goal is to capture ~80–85% of rows in a single sweep.
+
+After each call, apply the **Evidence Source Filter**: discard all chunks from non-transcript files. Log retained filenames.
+
+**After all Pass 1 queries are complete**, write first-draft answers for every row using the retained evidence (Step 4 below). Then identify the **Pass 1 thin-answer set**:
+
+```
+thin_rows = [
+    uid for uid, row in draft_answers.items()
+    if row['answer_not_found']
+    or row['answer_confidence'] == 'Low'
+    or row['answer_has_gaps']
+]
+```
+
+Report Pass 1 coverage: `"Pass 1 complete — {N} rows answered, {len(thin_rows)} thin/low-confidence rows queued for Pass 2."`
+
+---
+
+### Step 3-P2 — Pass 2: Targeted Per-Dimension Queries ⛔ NEVER SKIP
+
+**Pass 2 is mandatory. It runs for every session, every time — even if `thin_rows` appears small.**
+
+For each row in `thin_rows`, issue a **targeted `get_information_from_dataProduct` query** using that row's specific `dimension` and `capability` as the search terms (not the broad topic cluster). P1/P2/P3-priority rows and jurisdiction-specific answers consistently surface only in these targeted queries.
+
+Group `thin_rows` by `(capability, dimension)` to avoid redundant calls — one query per unique pair is sufficient.
+
+```
+# Example grouping
+pairs = {}
+for uid in thin_rows:
+    key = (rubric_rows[uid]['capability'], rubric_rows[uid]['dimension'])
+    pairs.setdefault(key, []).append(uid)
+# Issue one targeted query per unique (capability, dimension) pair
+```
+
+Apply the **Evidence Source Filter** to every returned chunk. Log retained filenames.
+
+Update `draft_answers` for each thin row using the new evidence. If a row is still Not Found after Pass 2, it remains Not Found — do not fabricate evidence.
+
+Report Pass 2 results: `"Pass 2 complete — {M} rows upgraded from thin/NF to answered. {K} rows remain Not Found after both passes."`
+
+---
 
 ### Step 3c — Evidence Coverage Verification
-See `references/session_processing_guide.md` §3 Step 3c. After all fetch queries, verify at least one retained chunk exists per capability group before writing answers.
+See `references/session_processing_guide.md` §3 Step 3c. After **both passes**, verify at least one retained chunk exists per capability group before writing answers.
+
+**If a capability group has zero retained chunks after both passes:**
+1. Log the gap in the Step 6 chat summary as a coverage warning.
+2. Write `Not Found — no transcript evidence retained for this capability group after two-pass fetch` and set `answer_confidence: "Low"`.
 
 ### Step 4 — Extract branch answers (priority order, per planned_question group)
 For each `planned_question` group, process rows P0 → P1 → P2 → P3:
@@ -199,13 +248,15 @@ For each `planned_question` group, process rows P0 → P1 → P2 → P3:
 5. Cite speaker, timestamp, and system tag in every Source line.
 6. Set `answer_confidence`, `answer_has_gaps`, and `answer_not_found` accurately.
 
+*Step 4 runs twice: once after Pass 1 to produce draft answers, once after Pass 2 to upgrade thin rows using new evidence.*
+
 ### Step 5 — Accumulate answered_rows in memory
 Collect ALL answered rows as a Python list of dicts. Do NOT call `execute_code` to build xlsx at this stage — that is `rubric-delivery-skill`'s job.
 
 Output the complete `answered_rows` array with `classification`, `assessor_notes`, `proximity`, and `hitl` as empty strings or `false`. Hand off to `branch-assessor-skills` for classification, then to `rubric-delivery-skill` for the single-call xlsx build.
 
 ### Step 6 — Report
-Output a minimal chat summary: row count, Not Found count, partial (GAPS) count, Low confidence count. Do not output individual answers in chat.
+Output a minimal chat summary: row count, Not Found count, partial (GAPS) count, Low confidence count, Pass 1 coverage %, Pass 2 upgrade count. Do not output individual answers in chat.
 
 ---
 
@@ -228,3 +279,6 @@ Output a minimal chat summary: row count, Not Found count, partial (GAPS) count,
 - **Reframe role-specific questions to the equivalent role before writing Not Found.**
 - **Verify evidence coverage per capability group before writing answers.**
 - **Publish the pre-build UID log before every batch build call.**
+- **⛔ Pass 2 is NEVER skipped.** Every session runs both passes. P1/P2/P3 rows and jurisdiction-specific answers consistently surface only in targeted Pass 2 queries.
+- **Pass 2 queries use `dimension` + `capability` as search terms** — not broad topic clusters.
+- **Group thin_rows by (capability, dimension)** before issuing Pass 2 queries to avoid redundant calls.

@@ -145,16 +145,61 @@ rubric_rows = {row['uid']: row for row in extracted_rows}
 ### Step 2c — Client Operational Model Pre-flight
 Identify the client's operational model from early transcript context before fetching evidence.
 
-### Step 3 — Fetch transcript evidence (batched by topic)
-Make 2–4 targeted `get_information_from_dataProduct` calls. After each call, **apply the Evidence Source Filter**: discard all chunks from non-transcript files. Log retained filenames.
+---
+
+### Step 3 — Pass 1: Broad Topic-Cluster Evidence Fetch
+
+Make **3–5 broad `get_information_from_dataProduct` calls** grouped by topic cluster (e.g. "payments and billing", "violations and enforcement", "owner communications", "work orders and maintenance", "move-in move-out and resale"). The goal is to capture ~80–85% of rows in a single sweep.
+
+After each call, apply the **Evidence Source Filter**: discard all chunks from non-transcript files. Log retained filenames.
+
+**After all Pass 1 queries are complete**, write first-draft answers for every row using the retained evidence (Step 4 below). Then identify the **Pass 1 thin-answer set**:
+
+```
+thin_rows = [
+    uid for uid, row in draft_answers.items()
+    if row['answer_not_found']
+    or row['answer_confidence'] == 'Low'
+    or row['answer_has_gaps']
+]
+```
+
+Report Pass 1 coverage: `"Pass 1 complete — {N} rows answered, {len(thin_rows)} thin/low-confidence rows queued for Pass 2."`
+
+---
+
+### Step 3-P2 — Pass 2: Targeted Per-Dimension Queries ⛔ NEVER SKIP
+
+**Pass 2 is mandatory. It runs for every session, every time — even if `thin_rows` appears small.**
+
+For each row in `thin_rows`, issue a **targeted `get_information_from_dataProduct` query** using that row's specific `dimension` and `capability` as the search terms (not the broad topic cluster). P1/P2/P3-priority rows and jurisdiction-specific answers consistently surface only in these targeted queries.
+
+Group `thin_rows` by `(capability, dimension)` to avoid redundant calls — one query per unique pair is sufficient.
+
+```
+# Example grouping
+from itertools import groupby
+pairs = {}
+for uid in thin_rows:
+    key = (rubric_rows[uid]['capability'], rubric_rows[uid]['dimension'])
+    pairs.setdefault(key, []).append(uid)
+# Issue one targeted query per unique (capability, dimension) pair
+```
+
+Apply the **Evidence Source Filter** to every returned chunk. Log retained filenames.
+
+Update `draft_answers` for each thin row using the new evidence. If a row is still Not Found after Pass 2, it remains Not Found — do not fabricate evidence.
+
+Report Pass 2 results: `"Pass 2 complete — {M} rows upgraded from thin/NF to answered. {K} rows remain Not Found after both passes."`
+
+---
 
 ### Step 3c — Evidence Coverage Verification (MANDATORY)
-After all fetch queries, group retained chunks by `capability`. For each capability group in `rubric_rows`, verify at least one retained chunk exists before writing answers for that group.
+After both passes, group retained chunks by `capability`. For each capability group in `rubric_rows`, verify at least one retained chunk exists.
 
-**If a capability group has zero retained chunks:**
-1. Re-query with a broader search term for that capability.
-2. If still zero after re-query → write `Not Found — no transcript evidence retained for this capability group after source filter` and set `answer_confidence: "Low"`.
-3. Log the gap in the Step 6 chat summary as a coverage warning.
+**If a capability group has zero retained chunks after both passes:**
+1. Log the gap in the Step 6 chat summary as a coverage warning.
+2. Write `Not Found — no transcript evidence retained for this capability group after two-pass fetch` and set `answer_confidence: "Low"`.
 
 ### Step 4 — Extract current-state answers (priority order)
 For each row, P0 → P1 → P2 → P3:
@@ -163,6 +208,8 @@ For each row, P0 → P1 → P2 → P3:
 3. Write `branch_answer` in first-person plural ("We…").
 4. Cite speaker, timestamp, and source file.
 5. Set `answer_confidence`, `answer_has_gaps`, `answer_not_found`.
+
+*Step 4 runs twice: once after Pass 1 to produce draft answers, once after Pass 2 to upgrade thin rows using new evidence.*
 
 ### Step 5 — Self-Audit (MANDATORY before accumulating)
 Re-verify every row that contains a number, date, dollar amount, or proper name, plus a 10% random sample of all answers:
@@ -175,17 +222,8 @@ Re-verify every row that contains a number, date, dollar amount, or proper name,
 ### Step 6 — Accumulate answered_rows in memory
 Collect ALL answered rows as a Python list of dicts. Do NOT call `execute_code` to build xlsx here.
 
-⛔ CRITICAL — Row ordering must follow the authoritative CSV sequence exactly.
-After extracting all answers, sort `answered_rows` by UID using the original
-`extracted_rows` list as the sort key:
-    uid_order = {row['uid']: i for i, row in enumerate(extracted_rows)}
-    answered_rows.sort(key=lambda r: uid_order.get(r['uid'], 9999))
-Never re-order rows by discovery_question text, priority, or any field other
-than the original CSV extraction sequence. Slip errors occur when the answer
-payload diverges from the authoritative UID sequence.
-
 ### Step 7 — Report
-Output a minimal chat summary: row count, Not Found count, partial (GAPS) count, Low confidence count. Do not output individual answers in chat.
+Output a minimal chat summary: row count, Not Found count, partial (GAPS) count, Low confidence count, Pass 1 coverage %, Pass 2 upgrade count. Do not output individual answers in chat.
 
 ---
 
@@ -202,3 +240,6 @@ Output a minimal chat summary: row count, Not Found count, partial (GAPS) count,
 - Keep chat output under 5KB.
 - Set `answer_confidence`, `answer_has_gaps`, `answer_not_found` accurately.
 - **NA requires a positive client statement — silence is not NA.**
+- **⛔ Pass 2 is NEVER skipped.** Every session runs both passes. P1/P2/P3 rows and jurisdiction-specific answers consistently surface only in targeted Pass 2 queries.
+- **Pass 2 queries use `dimension` + `capability` as search terms** — not broad topic clusters.
+- **Group thin_rows by (capability, dimension)** before issuing Pass 2 queries to avoid redundant calls.
