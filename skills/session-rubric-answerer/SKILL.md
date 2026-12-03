@@ -235,18 +235,31 @@ Report Pass 2 results: `"Pass 2 complete — {M} rows upgraded from thin/NF to a
 ### Step 3c — Evidence Coverage Verification
 See `references/session_processing_guide.md` §3 Step 3c. After **both passes**, verify at least one retained chunk exists per capability group before writing answers.
 
+**Additionally, verify that every capability group present in `rubric_rows` has at least one
+answered row after both passes.** Build a set:
+```python
+answered_caps = {uid: row['capability'] for uid, row in draft_answers.items()
+                 if not row['answer_not_found']}
+missing_caps  = set(r['capability'] for r in rubric_rows.values()) - set(answered_caps.values())
+```
+If `missing_caps` is non-empty:
+1. Log each missing capability in the Step 6 summary as a **coverage gap**.
+2. For every UID in a missing capability, write `Not Found — capability group had zero answered rows after two-pass fetch` and set `answer_confidence: "Low"`.
+3. These rows enter `thin_rows` and trigger targeted Pass 2 queries even if `thin_rows` appeared empty.
+
 **If a capability group has zero retained chunks after both passes:**
 1. Log the gap in the Step 6 chat summary as a coverage warning.
 2. Write `Not Found — no transcript evidence retained for this capability group after two-pass fetch` and set `answer_confidence: "Low"`.
 
 ### Step 4 — Extract branch answers (priority order, per planned_question group)
 For each `planned_question` group, process rows P0 → P1 → P2 → P3:
-1. Use `planned_question` (col C) to locate the transcript segment.
-2. Scope evidence using `capability` (col F) and `dimension` (col G).
-3. Apply the **Screen-Walk Split Rule**: staff member as subject, not TownSq.
-4. Write `branch_answer` to respond to `exact_master_rubric_question` (col I), in first-person plural.
-5. Cite speaker, timestamp, and system tag in every Source line.
-6. Set `answer_confidence`, `answer_has_gaps`, and `answer_not_found` accurately.
+1. **Re-read `rubric_rows[uid]['dimension']` and `rubric_rows[uid]['exact_master_rubric_question']` from the CSV dict** before writing the answer for each UID. Never substitute from memory.
+2. Use `planned_question` (col C) to locate the transcript segment.
+3. Scope evidence using `capability` (col F) and `dimension` (col G).
+4. Apply the **Screen-Walk Split Rule**: staff member as subject, not TownSq.
+5. Write `branch_answer` to respond to `exact_master_rubric_question` (col I), in first-person plural.
+6. Cite speaker, timestamp, and system tag in every Source line.
+7. Set `answer_confidence`, `answer_has_gaps`, and `answer_not_found` accurately.
 
 *Step 4 runs twice: once after Pass 1 to produce draft answers, once after Pass 2 to upgrade thin rows using new evidence.*
 
@@ -262,6 +275,12 @@ Output a minimal chat summary: row count, Not Found count, partial (GAPS) count,
 
 ## Hard Rules
 
+- **Before calling `execute_code` for any batch build, publish a UID manifest in chat:**
+  - `UID | Planned Q ID | Capability | Dimension` — one row per row being built.
+  - Assert every UID in the manifest is in `valid_uids`.
+  - Assert `len(manifest) == len(valid_uids)`.
+  - STOP if either assertion fails. Do not build.
+- **Re-read `rubric_rows[uid]['dimension']` and `rubric_rows[uid]['exact_master_rubric_question']` from retrieved CSV data before writing every `branch_answer`.** Never use memory or inference for these fields. If `rubric_rows[uid]` is not in context, STOP and re-query.
 - Do not classify rows. Do not write `classification`, `assessor_notes`, or `proximity`. Leave them empty.
 - Do not build or deliver xlsx files.
 - Do not call any script at startup or before the user provides session data.

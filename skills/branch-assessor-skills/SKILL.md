@@ -39,6 +39,17 @@ The 3 pre-signal fields are AI-written by the answering skill. Before trusting t
 - `answer_has_gaps`: confirm `branch_answer` contains `"GAPS:"` — if mismatch, use the text
 - `answer_confidence`: treat as a hint; override with your own judgment when evidence is clearly stronger or weaker
 
+#### Zero-evidence rule *(Change 7 — 2026-12-03)*
+
+Before classifying any row, verify that `branch_answer` contains at least one sentence with the branch as grammatical subject AND a source citation from a valid transcript file (`.docx`, `.vtt`, or `.md`).
+
+If `branch_answer`:
+- Contains only a "Not Found" statement, OR
+- Contains only a TownSq feature description (Screen-Walk Split violation), OR
+- Has no source citation from a transcript file
+
+→ Set `classification: ""`, `hitl: true`, write `[HITL: branch_answer has no positive transcript-grounded branch evidence — return to answering skill for a targeted Pass 2 query before classifying]`. Do NOT classify these rows.
+
 ---
 
 ## ⚠️ Greg-Approved Domain Rules (Highest Priority)

@@ -65,6 +65,17 @@ Apply BEFORE the decision ladder.
 
 Re-verify all 3 pre-signals by scanning `branch_answer` text before trusting the flags.
 
+#### Zero-evidence rule *(Change 7 — 2026-12-03)*
+
+Before classifying any row, verify that `branch_answer` contains at least one sentence with the client as grammatical subject AND a source citation from a valid transcript file (`.docx`, `.vtt`, or `.md`).
+
+If `branch_answer`:
+- Contains only a "Not Found" statement, OR
+- Contains only a TownSq feature description (Screen-Walk Split violation), OR
+- Has no source citation from a transcript file
+
+→ Set `classification: ""`, `hitl: true`, write `[HITL: branch_answer has no positive transcript-grounded client evidence — return to answering skill for a targeted Pass 2 query before classifying]`. Do NOT classify these rows.
+
 ---
 
 ## Method: Decompose, Then Compare Facet by Facet

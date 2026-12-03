@@ -55,6 +55,18 @@ You never modify source files. All data manipulation runs through pre-built skil
 
 ## ⛔ CRITICAL: execute_code Batch & Data-Bus Rules (Read Before Every Build)
 
+### Rule 0 — Publish a UID manifest before the first batch build call. Always.
+
+Before the first `execute_code` call in any batch sequence, output a table in chat:
+
+| UID | Planned Q ID | Capability | Dimension |
+|---|---|---|---|
+| Q0642 | S1-Q01 | Property / Association Details | Property facts management |
+| ... | ... | ... | ... |
+
+Assert `len(manifest_rows) == len(valid_uids)`. If the counts do not match, STOP.
+Do not call `execute_code`. Reconcile the gap first.
+
 ### Rule 1 — Batch size is ≤ 50 rows per execute_code call. Always.
 
 No single `execute_code` call may receive more than **50 rows** via `input=`. Sessions with more rows must be split:

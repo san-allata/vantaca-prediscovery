@@ -37,10 +37,13 @@ Any unmatched UID → set `classification: ""`, `hitl: true`, write `[HITL: UID 
 ### Step 2 — Assert total row count
 
 ```python
-assert len(all_rows) == len(valid_uids), f"Row count mismatch: {len(all_rows)} vs {len(valid_uids)}"
+assert len(all_rows) == len(valid_uids), (
+    f"STOP — row count {len(all_rows)} ≠ UID count {len(valid_uids)}. "
+    f"Do not build. Reconcile the manifest before proceeding."
+)
 ```
 
-STOP if mismatch. Report. Do not proceed.
+STOP if mismatch. Output the UID manifest (UID | Planned Q ID | Capability | Dimension) for all rows present, diff against `valid_uids` to identify missing or extra UIDs, and report the gap before any batch build call. Do not proceed until counts match exactly.
 
 ### Step 3 — Split into batches of ≤ 50 rows
 

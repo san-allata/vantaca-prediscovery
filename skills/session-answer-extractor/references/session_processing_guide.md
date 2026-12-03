@@ -8,7 +8,7 @@
 > and CANNOT be delivered as downloads.
 
 **Canonical operational guide for session-answer-extractor**
-Last updated: 2026-11-27 — Client-agnostic revision; batch rules enforced.
+Last updated: 2026-12-03 — Change 7: Pass 2 completion gate added (approved by Cristian Gaspari, 2026-12-03).
 
 ---
 
@@ -68,6 +68,38 @@ After all fetch queries, group retained chunks by `capability`. For each capabil
 1. Re-query with a broader search term for that capability.
 2. If still zero after re-query → write `Not Found — no transcript evidence retained for this capability group after source filter` and set `answer_confidence: "Low"`.
 3. Log the gap in the Step 6 chat summary as a coverage warning.
+
+---
+
+### Step 3d — Pass 2 Completion Gate ⛔ HARD STOP *(Change 7 — 2026-12-03)*
+
+**A thin row is any row where ANY of the following are true:**
+- `answer_not_found == true`
+- `answer_confidence == "Low"`
+- `answer_has_gaps == true`
+- The branch_answer draft is "Not Found" for any reason
+- Zero retained transcript chunks exist for that UID's capability group after the Evidence Source Filter
+
+**Before writing final answers or accumulating answered_rows, do all of the following:**
+
+1. Print the full thin_rows list (by UID) identified after Pass 1 broad queries.
+2. For every UID in thin_rows, confirm a targeted Pass 2 query was issued using that row's specific `capability` + `dimension` as search terms.
+3. If any thin_rows UID has no corresponding Pass 2 query on record → issue the missing queries now. Do not proceed until every thin UID has been queried at the dimension level.
+
+**Output this block to chat before proceeding to Step 4:**
+
+```
+PASS 2 GATE CHECK
+─────────────────
+Pass 1 thin rows identified: {N}
+Pass 2 queries issued (one per unique capability/dimension pair): {M}
+UIDs with no Pass 2 query yet: {list, or "none"}
+Status: ✅ CLEAR  /  ⛔ BLOCKED — issuing missing queries now
+```
+
+**If Status = BLOCKED:** issue the missing queries, re-run this gate, and only proceed when Status = ✅ CLEAR. This gate must show ✅ CLEAR in chat before Step 4 begins. Never skip it.
+
+---
 
 ### Step 4 — Build answered_rows in memory
 

@@ -8,7 +8,7 @@
 > and CANNOT be delivered as downloads.
 
 **Canonical operational guide for session-rubric-answerer**
-Last updated: 2026-11-26 — Changes 1–6 applied (approved by Cristian Gaspari, 2026-11-26).
+Last updated: 2026-12-03 — Change 7: Pass 2 completion gate added (approved by Cristian Gaspari, 2026-12-03).
 
 ---
 
@@ -163,6 +163,36 @@ For each planned question group in the session, confirm at least one retained tr
 1. Run one additional targeted query using terms specific to that group's subject matter (e.g., for a tracking or follow-up group: terms such as "follow up", "outstanding", "reminder", "overdue").
 2. If the additional query still returns no retained chunks from a valid transcript → write Not Found with `answer_not_found: true` for all rows in that group and flag the group in the session report.
 3. Do not construct branch answers from the TownSq capability column. Cross-session transcripts from the same branch are valid evidence sources provided they pass the Evidence Source Filter. If no retained chunk from any valid transcript covers a capability group, that group has no valid evidence — write Not Found and flag in the report.
+
+---
+
+### Step 3d — Pass 2 Completion Gate ⛔ HARD STOP *(Change 7 — 2026-12-03)*
+
+**A thin row is any row where ANY of the following are true:**
+- `answer_not_found == true`
+- `answer_confidence == "Low"`
+- `answer_has_gaps == true`
+- The branch_answer draft is "Not Found" for any reason
+- Zero retained transcript chunks exist for that UID's capability group after the Evidence Source Filter
+
+**Before writing final answers or accumulating answered_rows, do all of the following:**
+
+1. Print the full thin_rows list (by UID) identified after Pass 1 broad queries.
+2. For every UID in thin_rows, confirm a targeted Pass 2 query was issued using that row's specific `capability` + `dimension` as search terms.
+3. If any thin_rows UID has no corresponding Pass 2 query on record → issue the missing queries now. Do not proceed until every thin UID has been queried at the dimension level.
+
+**Output this block to chat before proceeding to Step 4:**
+
+```
+PASS 2 GATE CHECK
+─────────────────
+Pass 1 thin rows identified: {N}
+Pass 2 queries issued (one per unique capability/dimension pair): {M}
+UIDs with no Pass 2 query yet: {list, or "none"}
+Status: ✅ CLEAR  /  ⛔ BLOCKED — issuing missing queries now
+```
+
+**If Status = BLOCKED:** issue the missing queries, re-run this gate, and only proceed when Status = ✅ CLEAR. This gate must show ✅ CLEAR in chat before Step 4 begins. Never skip it.
 
 ---
 
@@ -360,6 +390,7 @@ execute_code(code="wb = openpyxl.load_workbook('batch1.xlsx')")  # FileNotFoundE
 | "Not Found" written when the activity exists under a different role at the branch | Question framed around a role absent at this branch; equivalent role not checked | Apply Activity Reframing rule (§8). Identify the equivalent role and answer from that frame. |
 | Transcript silent on a topic → row marked NA | Silence conflated with "not applicable" | Silence = Not Found + blank + HITL, not NA. NA requires a positive branch statement (§8). |
 | Answer constructed without transcript evidence | Evidence retrieval gap; no retained chunks for a capability group | Run coverage verification (Step 3c). Do a targeted re-query before writing answers. |
+| Thin rows left blank without Pass 2 queries | Pass 2 gate skipped or not enforced | Step 3d gate must show ✅ CLEAR before Step 4 begins. Issue missing dimension-level queries first. |
 
 ---
 
