@@ -262,6 +262,14 @@ Required format:
 
 ## Hard Rules
 
+- **⛔ Never collapse extract + classify + deliver into a single `execute_code`
+  call, and never construct `classification` values on-the-fly inside `input=`
+  JSON.** The pipeline is strictly sequential: `session-rubric-answerer` →
+  `branch-assessor-skills` → `rubric-delivery-skill`. Classification values must
+  exist as a validated in-memory `classified_rows` payload emitted by this skill
+  *before* any delivery call is made. If you find yourself writing
+  `"classification": "AC"` inline inside `execute_code` parameters, **stop
+  immediately** — you are short-circuiting the pipeline.
 - **Never fetch transcript evidence.** The answering skill has already done this — branch_answer is the authoritative record.
 - **Never build or deliver xlsx.** That is rubric-delivery-skill's job.
 - **Never rewrite townsq_capability.** It is read-only from the input payload.
